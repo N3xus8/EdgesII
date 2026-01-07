@@ -14,6 +14,7 @@ impl Pipeline {
         camera_uniform_bind_group_layout: &wgpu::BindGroupLayout,
         spin_uniform_bind_group_layout: &wgpu::BindGroupLayout,
     ) -> Result<Pipeline> {
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shader.wgsl").into()),
@@ -43,15 +44,20 @@ impl Pipeline {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                // 3.
                 module: &shader,
                 entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    // 4.
-                    format: config.format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[
+                    Some(wgpu::ColorTargetState { // Location 0
+                        format: config.format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState { // Location 1
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),                                    
+                ],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
             primitive: wgpu::PrimitiveState {
@@ -222,13 +228,20 @@ impl Pipeline {
                     depth_write_enabled: false,
                     depth_compare: wgpu::CompareFunction::LessEqual,
                     stencil: wgpu::StencilState {
-                        front: wgpu::StencilFaceState {
+                        // front: wgpu::StencilFaceState {
+                        //     compare: wgpu::CompareFunction::NotEqual,
+                        //     pass_op: wgpu::StencilOperation::Keep,
+                        //     fail_op: wgpu::StencilOperation::Keep,
+                        //     depth_fail_op: wgpu::StencilOperation::Keep,
+                        // },
+                        front: wgpu::StencilFaceState::IGNORE,
+                        //back: wgpu::StencilFaceState::IGNORE,
+                        back: wgpu::StencilFaceState {
                             compare: wgpu::CompareFunction::NotEqual,
                             pass_op: wgpu::StencilOperation::Keep,
                             fail_op: wgpu::StencilOperation::Keep,
                             depth_fail_op: wgpu::StencilOperation::Keep,
                         },
-                        back: wgpu::StencilFaceState::IGNORE,
                         read_mask: 0xFF,
                         write_mask: 0x00,
                     },
@@ -254,4 +267,62 @@ impl Pipeline {
 
     }
  
+
+ pub fn edge_pipeline(
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+    edge_bind_group_layout: &wgpu::BindGroupLayout,
+    ) -> Result<Pipeline> {
+
+    let edge_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("normal depth edge shader"),
+           source: wgpu::ShaderSource::Wgsl(include_str!("shaders/normal_depth_edges.wgsl").into()),
+        });
+
+    let edge_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("Edge Pipeline Layout"),
+        bind_group_layouts: &[&edge_bind_group_layout ],
+        immediate_size: 0, 
+    });
+
+    let edge_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Edge Detection Pipeline"),
+        layout: Some(&edge_pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &edge_shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &edge_shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: config.format, // Final output to the surface/screen
+                // Use Alpha Blending if you want to overlay edges on the scene
+                //blend: None,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING), 
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: None, // No depth testing needed for a full-screen quad
+        multisample: wgpu::MultisampleState::default(), // 1-sample because this is post-render
+        multiview_mask: None,
+        cache: None,
+        });
+
+        Ok(Self {
+            pipeline: edge_pipeline,
+        })
+
+
+    }
 }

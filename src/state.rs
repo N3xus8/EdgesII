@@ -3,7 +3,7 @@ use std::sync::Arc;
 use instant::Instant;
 use winit::{event_loop::ActiveEventLoop, keyboard::KeyCode, window::Window};
 
-use crate::{camera::{Camera, CameraController, CameraUniform, bind_group_for_camera_uniform, create_camera_buffer}, depth_stencil::{self, StencilTexture}, extra::{Spin, SpinUniform}, model::{DrawModel, Instance, Model, create_instance_buffer}, pipeline::Pipeline, resources, texture::create_multisampled_view};
+use crate::{camera::{Camera, CameraController, CameraUniform, bind_group_for_camera_uniform, create_camera_buffer}, depth_stencil::{self, StencilTexture}, extra::{ColorTexture, Spin, SpinUniform, create_edge_bind_group, create_edge_bind_group_layout}, model::{DrawModel, Instance, Model, create_instance_buffer}, ping_pong, pipeline::Pipeline, resources, texture::create_multisampled_view , ping_pong::{create_pingpong_texture, create_pingpong_bind_group_layout}};
 
 
 pub struct State {
@@ -29,11 +29,18 @@ pub struct State {
     spin_buffer: wgpu::Buffer,
     spin_bind_group: wgpu::BindGroup,
     depth_stencil: StencilTexture,
+    depth_only_view: wgpu::TextureView,
     stencil_pipeline: wgpu::RenderPipeline,
 //    depth_texture: crate::texture::Texture,
     sample_count: u32,
     multisampled_framebuffer: Option<wgpu::TextureView>,
     outline_pipeline: wgpu::RenderPipeline,
+    normal_texture: crate::texture::Texture,
+    color_texture: ColorTexture,
+    edge_bind_group: wgpu::BindGroup,
+    edge_bind_group_layout: wgpu::BindGroupLayout,
+    edge_pipeline:  wgpu::RenderPipeline,
+   // ping_pong_textures: ping_pong::PingPongTexture,
     pub window: Arc<Window>,
 
 
@@ -191,7 +198,45 @@ impl State {
             "depth_stencil",
             sample_count,
         );
+        
+        let depth_only_view = depth_stencil.create_depth_only_view("depth only view");
 
+        // / N O R M A L  T E X T U R E 
+
+        let normal_texture = crate::texture::Texture::create_normal_texture(
+            &device,
+            &config, 
+            "normal texture",
+            sample_count,
+        );
+
+        // / C O L O R  T E X T U R E 
+
+        let color_texture = ColorTexture::create_color_texture(&device, &config, "Color Texture", sample_count);
+
+        let edge_bind_group_layout = create_edge_bind_group_layout(&device);
+
+
+
+        let edge_bind_group = create_edge_bind_group(
+            &device, 
+            &edge_bind_group_layout,
+            &color_texture.view,
+            &normal_texture.sampler,
+            &depth_only_view, 
+            &normal_texture.view
+        );
+
+        // /  P I N G - P O N G  T E X T U R E 
+
+/*         let ping_pong_bind_group_layout = create_pingpong_bind_group_layout(&device);
+        let ping_pong_textures = create_pingpong_texture(
+            &device,
+            &config,
+            &normal_texture.sampler,
+            &ping_pong_bind_group_layout
+        ) ;
+ */
         // / S P I N
 
         let last_frame = Instant::now();
@@ -243,6 +288,11 @@ impl State {
 
         let outline_pipeline = outline_pipeline_struct.pipeline;
 
+
+        let edge_pipeline_struct =Pipeline::edge_pipeline(&device, &config, &edge_bind_group_layout)?;
+
+        let edge_pipeline = edge_pipeline_struct.pipeline;
+
         Ok(Self {
             surface,
             device,
@@ -262,6 +312,7 @@ impl State {
             camera_controller,
             depth_stencil,
             stencil_pipeline,
+            depth_only_view,
             last_frame,
             spin,
             spin_uniform,
@@ -271,6 +322,12 @@ impl State {
             multisampled_framebuffer,
             outline_pipeline,
 //            depth_texture,
+            normal_texture,
+            color_texture,
+            edge_bind_group,
+            edge_bind_group_layout,
+            edge_pipeline,
+           // ping_pong_textures,
             window,
         })
     }
@@ -294,6 +351,8 @@ impl State {
                 self.sample_count,
             );
 
+            self.depth_only_view = self.depth_stencil.create_depth_only_view("depth only view");
+            
             if self.multisampled_framebuffer.is_some() {
                 self.multisampled_framebuffer = Some(create_multisampled_view(
                     &self.device,
@@ -301,7 +360,47 @@ impl State {
                     self.sample_count,
                 ));
             };
-        }
+
+            self.normal_texture = crate::texture::Texture::create_normal_texture(
+                &self.device, 
+                &self.config, 
+                "normal_texture", 
+                self.sample_count);
+
+            self.color_texture = ColorTexture::create_color_texture(
+                &self.device, 
+                &self.config, 
+                "Color Texture",
+                self.sample_count);
+
+            let edge_bind_group_layout = create_edge_bind_group_layout(&self.device);
+            
+            
+            self.edge_bind_group = create_edge_bind_group(
+                    &self.device, 
+                    &edge_bind_group_layout,
+                    &self.color_texture.view,
+                    &self.normal_texture.sampler,
+                    &self.depth_only_view, 
+                    &self.normal_texture.view
+            );
+
+            // let ping_pong_bind_group_layout = create_pingpong_bind_group_layout(&self.device);
+
+/*             self.ping_pong_textures = create_pingpong_texture(
+                &self.device,
+                &self.config,
+                &self.normal_texture.sampler,
+                &ping_pong_bind_group_layout
+            ) ; */
+
+
+
+        let edge_pipeline_struct =Pipeline::edge_pipeline(&self.device, &self.config, &edge_bind_group_layout).expect("failed to resize pipeline");
+
+        self.edge_pipeline = edge_pipeline_struct.pipeline;
+
+        } 
     }
 
     pub fn update(&mut self) {
@@ -375,7 +474,10 @@ impl State {
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth_stencil.view,
-                depth_ops: None,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.),
+                    store: wgpu::StoreOp::Store,
+                }),
                 stencil_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0),
                     store: wgpu::StoreOp::Store,
@@ -413,7 +515,7 @@ impl State {
                 }
             }
             None => wgpu::RenderPassColorAttachment {
-                view: &view,
+                view: &self.color_texture.view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -421,7 +523,7 @@ impl State {
                         r: 0.67, 
                         g: 0.27, 
                         b: 0.15, 
-                        a: 1. }), // <- DO NOT CLEAR
+                        a: 1. }),
                     store: wgpu::StoreOp::Store,
                 },
             },
@@ -465,14 +567,19 @@ impl State {
         // /
 
 
+        // Start Ping Pong Here 
+
+        //let write_idx = self.ping_pong_textures.index;
+        //let read_idx  = write_idx; // same texture this frame
         
+        //let ping_pong_textures_view = &self.ping_pong_textures.views[write_idx];
         //
         let render_pass_color_attachments = match &self.multisampled_framebuffer {
             Some(texture_view) => {
                 wgpu::RenderPassColorAttachment {
                     view: texture_view,
                     depth_slice: None,
-                    resolve_target: Some(&view),
+                    resolve_target: Some(&self.color_texture.view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load, 
                         store: wgpu::StoreOp::Store,
@@ -480,31 +587,40 @@ impl State {
                 }
             }
             None => wgpu::RenderPassColorAttachment {
-                view: &view,
+                //view: &view,
+                //view: &self.color_texture.view,
+                view: &self.color_texture.view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Load,
-                    // Clear(wgpu::Color{ 
-                        // r: 0.77, 
-                        // g: 0.57, 
-                        // b: 0.35, 
-                        // a: 1. }), // <- DO NOT CLEAR
+                    //load: wgpu::LoadOp::Clear(wgpu::Color{ r: 0.7, g: 0.5, b: 0.3, a: 1. }),
                     store: wgpu::StoreOp::Store,
                 },
             },
         };
+
+        let normal_color_attachments = // Attachment 1 -> Matches @location(1) in WGSL
+            wgpu::RenderPassColorAttachment {
+                view: &self.normal_texture.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                    store: wgpu::StoreOp::Store, // We need this for the next pass!
+                },
+            };
+
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Render Total Scene Pass"),
-            color_attachments: &[Some(render_pass_color_attachments)],
+            color_attachments: &[Some(render_pass_color_attachments), Some(normal_color_attachments)],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth_stencil.view,
-              //  view: &self.depth_texture.view,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.), // <- clear depth again
+                    load: wgpu::LoadOp::Load, // <- clear depth again
                     store: wgpu::StoreOp::Store,
                 }),
-
+                //stencil_ops: None,
                 stencil_ops: Some(wgpu::Operations {
                 load: wgpu::LoadOp::Load, // <- keep mask
                 store: wgpu::StoreOp::Store,
@@ -531,10 +647,34 @@ impl State {
         drop(render_pass);
 
 
+        //  E D G E  P A S S
+
+        // Ping pong continues here
+
+        //let ping_pong_texture_bind_group = &self.ping_pong_textures.bind_groups[read_idx];
+
+        let mut edge_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view, // THE ACTUAL SCREEN
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment:  None,
+            ..Default::default()
+        });
+        edge_pass.set_pipeline(&self.edge_pipeline);
+        //edge_pass.set_bind_group(0, ping_pong_texture_bind_group, &[]);
+        edge_pass.set_bind_group(0, &self.edge_bind_group, &[]); // Uses your textures
+        edge_pass.draw(0..3, 0..1);
+    
+        drop(edge_pass);
+
         // submit will accept anything that implements IntoIter
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
 
+        //self.ping_pong_textures.index ^= 1;
 
         Ok(())
     }

@@ -1,5 +1,5 @@
 [package]
-name = "edges"
+name = "edgesII"
 version = "0.1.0"
 edition = "2024"
 
@@ -42,7 +42,7 @@ web-sys = { version = "0.3.83", features = [
 reqwest = { version = "0.13.1" }
 
 [[bin]]
-    name="edges_web"
+    name="edgesII_web"
     path="src/main.rs" 
 
 [build-dependencies]

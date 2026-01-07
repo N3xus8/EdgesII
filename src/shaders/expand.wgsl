@@ -63,14 +63,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let noise01 = noise * 0.5 + 0.5;
    
     // Subtle edge modulation
-    let noisy_edge = clamp(noise01, 0.0, 1.0);
+    let noisy_edge = clamp(noise01, 0.57, 1.);
     let alpha = noisy_edge;
-    let edge_color = vec3<f32>(0.0, 0.0, 0.0) * alpha; // black edge
-
+    //let alpha = 1. ;
+    let edge_color = vec3<f32>(0.0, 0.5, 0.5) * alpha; // black edge
     // let threshold = 0.5;
     // let noisy_threshold = threshold + (noise - 0.5) * 0.5;
     // let edge_mask = step(noisy_threshold, 0.4);
-
 
     return vec4<f32>(edge_color, alpha) ; // black outline
     //return vec4<f32>(edge_color, edge_mask);

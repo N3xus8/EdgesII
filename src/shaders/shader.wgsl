@@ -14,11 +14,13 @@ var<uniform> spin: SpinUniform;
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) tex_coords: vec2<f32>,
+    @location(2) normal: vec3<f32>, // local normals
 };
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) tex_coords: vec2<f32>,
+    @location(1) world_normal: vec3<f32>, // Passed to fragment shader
 }
 
 struct InstanceInput {
@@ -28,6 +30,10 @@ struct InstanceInput {
     @location(8) model_matrix_3: vec4<f32>,
 };
 
+struct FragmentOutput {
+    @location(0) color: vec4<f32>,
+    @location(1) normal: vec4<f32>,
+}
 
 @vertex
 fn vs_main(
@@ -44,6 +50,15 @@ fn vs_main(
         instance.model_matrix_3,
     );
 
+    // Use only the Model Matrix to get World Space
+    // We convert to mat3x3 to strip away any translation data
+    out.world_normal = mat3x3<f32>(
+        model_matrix[0].xyz,
+        model_matrix[1].xyz,
+        model_matrix[2].xyz
+    ) * model.normal;
+
+
     out.tex_coords = model.tex_coords;
     out.clip_position = camera.view_proj * model_matrix * spin.model * vec4<f32>(model.position, 1.0);
     return out;
@@ -57,7 +72,15 @@ var t_diffuse: texture_2d<f32>;
 var s_diffuse: sampler;
 
 @fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    return textureSample(t_diffuse, s_diffuse, in.tex_coords);
+fn fs_main(in: VertexOutput) -> FragmentOutput {
+    var out: FragmentOutput;
+    out.color = textureSample(t_diffuse, s_diffuse, in.tex_coords);
+
+    // Normalize the interpolated normal and store it
+    // View-space normals provide better edge results than world-space
+
+    out.normal = vec4<f32>(normalize(in.world_normal), 1.0);
+    return out;
+
 }
  
