@@ -6,6 +6,9 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
+
+    // / C O M P L E T E  S C E N E  P I P E L I N E 
+    // /
     pub fn build_render_pipeline(
         device: &wgpu::Device,
         config: &wgpu::SurfaceConfiguration,
@@ -49,6 +52,7 @@ impl Pipeline {
                 targets: &[
                     Some(wgpu::ColorTargetState { // Location 0
                         format: config.format,
+                        //format: wgpu::TextureFormat::Rgba16Float,
                         blend: Some(wgpu::BlendState::REPLACE),
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
@@ -105,6 +109,8 @@ impl Pipeline {
         })
     }
 
+    // / M A S K / S T E N C I L    P I P E L I N E 
+    // /
        pub fn mask_render_pipeline(
         device: &wgpu::Device,
         camera_uniform_bind_group_layout: &wgpu::BindGroupLayout,
@@ -165,7 +171,8 @@ impl Pipeline {
         })
     }
 
-
+// /  O U T L I N E   P I P E L I N E 
+// /
     pub fn outline_pipeline(
         device: &wgpu::Device,
         config: &wgpu::SurfaceConfiguration,
@@ -213,6 +220,7 @@ impl Pipeline {
                 targets: &[Some(wgpu::ColorTargetState {
                     // 4.
                     format: config.format,
+                    //format: wgpu::TextureFormat::Rgba16Float,
                     //blend: Some(wgpu::BlendState::REPLACE),
                     blend: Some(outline_color_target),
                     write_mask: wgpu::ColorWrites::ALL,
@@ -228,15 +236,8 @@ impl Pipeline {
                     depth_write_enabled: false,
                     depth_compare: wgpu::CompareFunction::LessEqual,
                     stencil: wgpu::StencilState {
-                        // front: wgpu::StencilFaceState {
-                        //     compare: wgpu::CompareFunction::NotEqual,
-                        //     pass_op: wgpu::StencilOperation::Keep,
-                        //     fail_op: wgpu::StencilOperation::Keep,
-                        //     depth_fail_op: wgpu::StencilOperation::Keep,
-                        // },
                         front: wgpu::StencilFaceState::IGNORE,
-                        //back: wgpu::StencilFaceState::IGNORE,
-                        back: wgpu::StencilFaceState {
+                        back: wgpu::StencilFaceState {                // <- tried with back gave halo . kept it.
                             compare: wgpu::CompareFunction::NotEqual,
                             pass_op: wgpu::StencilOperation::Keep,
                             fail_op: wgpu::StencilOperation::Keep,
@@ -256,7 +257,6 @@ impl Pipeline {
                 ..Default::default()
             },
             multiview_mask: None,
-            //multiview: None,
             cache: None,
 
         });
@@ -299,9 +299,10 @@ impl Pipeline {
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format: config.format, // Final output to the surface/screen
+                //format: wgpu::TextureFormat::Rgba16Float,
                 // Use Alpha Blending if you want to overlay edges on the scene
-                //blend: None,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING), 
+                blend: None,
+                //blend: Some(wgpu::BlendState::REPLACE), 
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -324,5 +325,62 @@ impl Pipeline {
         })
 
 
+    }
+
+    pub fn parallel_depth_pipeline(
+        device: &wgpu::Device,
+        texture_bind_group_layout: &wgpu::BindGroupLayout,
+        camera_uniform_bind_group_layout: &wgpu::BindGroupLayout,
+        spin_uniform_bind_group_layout: &wgpu::BindGroupLayout,
+    ) -> Result<Pipeline> {
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("parallel depth only"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/parallel_depth_only.wgsl").into()),
+        });
+
+        let render_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("parallel depth only Pipeline Layout"),
+                bind_group_layouts: &[
+                    texture_bind_group_layout,
+                    camera_uniform_bind_group_layout,
+                    spin_uniform_bind_group_layout,
+                ],
+                immediate_size: 0,
+              //push_constant_ranges: &[], // older version
+            });
+
+        //Pipeline
+
+        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Render Pipeline"),
+            layout: Some(&render_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"), // 1.
+                buffers: &[ModelVertex::desc(), InstanceRaw::desc()], // 2.
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: 1,              
+                mask: !0,                         
+                alpha_to_coverage_enabled: false, 
+            },
+            multiview_mask: None, 
+            cache: None,
+        });
+        Ok(Self {
+            pipeline: render_pipeline,
+        })       
     }
 }

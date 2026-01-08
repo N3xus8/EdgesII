@@ -98,6 +98,8 @@ impl Texture {
         (texture_bind_group_layout, diffuse_bind_group)
     }
 
+    // /  D E P T H  T E X T U R E 
+    // / ( No stencil)
     pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
     pub const DEPTH_STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
     pub fn create_depth_texture(
@@ -116,7 +118,7 @@ impl Texture {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: Self::DEPTH_STENCIL_FORMAT,
+            format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         };
@@ -145,12 +147,21 @@ impl Texture {
         }
     }
 
+    // /  N O R M A L  T E X T U R E 
+    // /
     pub fn create_normal_texture(      
         device: &wgpu::Device,
         config: &wgpu::SurfaceConfiguration,
         label: &str,
         sample_count: u32,
     ) -> Self {
+
+        
+        let usage = if sample_count == 1 {           
+            wgpu::TextureUsages::RENDER_ATTACHMENT |  wgpu::TextureUsages::TEXTURE_BINDING 
+        } else {
+            wgpu::TextureUsages::RENDER_ATTACHMENT 
+        };
 
         let size = wgpu::Extent3d {
             width: config.width.max(1),
@@ -159,7 +170,7 @@ impl Texture {
         };
 
         // 1. Normal Texture: Stores XYZ vectors. 
-        // We use Rgba16Float for high precision (avoids jagged edges on curves).
+        // We use >>>Rgba16Float<<< for high precision (avoids jagged edges on curves).
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size,
@@ -167,7 +178,7 @@ impl Texture {
             sample_count,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float, 
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: usage,
             view_formats: &[],
         });
 
@@ -249,6 +260,8 @@ impl Texture {
 
 }
 
+// / M U L T I - S A M P L E D   V I E W 
+
 pub fn create_multisampled_view(
     device: &wgpu::Device,
     config: &wgpu::SurfaceConfiguration,
@@ -276,44 +289,4 @@ pub fn create_multisampled_view(
     device
         .create_texture(multisampled_frame_descriptor)
         .create_view(&wgpu::TextureViewDescriptor::default())
-}
-
-pub struct OffscreenTexture {
-    #[allow(unused)]
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-}
-
-impl OffscreenTexture{
-   pub fn create_intermediate_texture(
-        device: &wgpu::Device,
-        config: &wgpu::SurfaceConfiguration,
-        label: &str,
-        sample_count: u32,
-    ) -> Self {
-
-        let size = wgpu::Extent3d {
-            width: config.width,
-            height: config.height,
-            depth_or_array_layers: 1,
-        };
-
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size,
-            mip_level_count: 1,
-            sample_count,
-            dimension: wgpu::TextureDimension::D2,
-            // Match the surface format (usually Bgra8UnormSrgb)
-            format: config.format, 
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT // So we can draw to it
-                | wgpu::TextureUsages::TEXTURE_BINDING,  // So we can sample it in Pass 4
-            view_formats: &[],
-        });
-
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        
-        Self{texture, view}
-
-    }
 }

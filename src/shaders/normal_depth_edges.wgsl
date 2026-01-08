@@ -76,8 +76,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     /* ------------------ COMBINE ------------------ */
 
     let edge = max(depth_edge * 0.6, normal_edge * 1.2);
-   // let edge = normal_edge;
-    //let edge = depth_edge;
 
     let base_color = textureSample(t_color, s_sampler, in.uv);
     let edge_color = vec4<f32>(0.6, 0.7, 0.7, 1.0);
@@ -87,5 +85,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     //return vec4(vec3(depth_edge), 1.0);
     return mix(base_color, edge_color, edge);
+
 }
 

@@ -2,6 +2,10 @@ use wgpu::util::DeviceExt;
 
 use crate::utils;
 
+
+// S P I N   U N I F O R M 
+//
+// object rotation
 #[repr(C)]
 // This is so we can store this in a buffer
 #[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -73,6 +77,7 @@ impl SpinUniform {
     }
 }
 
+// S P I N 
 pub struct Spin {
     angle: f32,
     speed: f32, // radians per second
@@ -96,8 +101,9 @@ impl Spin {
         self.angle
     }
 }
-//
-// Mirror plane Uniform
+// /
+// / M I R R O R  P L A N E  U N I F O R M 
+// / Mirror plane Uniform
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -166,59 +172,61 @@ impl MirrorPlaneUniform {
     }
 }
 
+// /
 // / E D G E   B I N D G R O U P 
 
 
 pub fn create_edge_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Edge Detection Bind Group Layout"),
-        entries: &[
-            // Binding 0: The rendered scene (Color)
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    multisampled: false,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                },
-                count: None,
-            },
-            // Binding 1: Shared Sampler (Linear/Filtering)
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
-                count: None,
-            },
-            // Binding 2: Depth Texture (Special type for Depth)
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    multisampled: false,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    // Depth textures have a unique sample type
-                    sample_type: wgpu::TextureSampleType::Depth,
-                },
-                count: None,
-            },
-            // Binding 3: Normal Texture (Vectors)
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    multisampled: false,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                },
-                count: None,
-            },
-        ],
-    })
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Edge Detection Bind Group Layout"),
+                entries: &[
+                    // Binding 0: The intermediate color texture scne (Color)
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            multisampled: false,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        },
+                        count: None,
+                    },
+                    // Binding 1: Shared Sampler (Linear/nonFiltering)
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                        count: None,
+                    },
+                    // Binding 2: Depth Texture (Special type for Depth)
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            multisampled: false,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            // Depth textures have a unique sample type
+                            sample_type: wgpu::TextureSampleType::Depth,
+                        },
+                        count: None,
+                    },
+                    // Binding 3: Normal Texture (Vectors)
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            multisampled: false,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        },
+                        count: None,
+                    },
+                ],
+            })
 }
 
+// Bind group 
 pub fn create_edge_bind_group(
     device: &wgpu::Device,
     edge_bind_group_layout: &wgpu::BindGroupLayout,
@@ -256,6 +264,13 @@ pub fn create_edge_bind_group(
     })
 }
 
+
+
+
+// /
+// /  C O L O R   T E X T U R E 
+// /
+// / Intermediate/offscreen texture 
 pub struct ColorTexture {
     #[allow(unused)]
     pub texture: wgpu::Texture,
@@ -277,6 +292,8 @@ impl ColorTexture {
             depth_or_array_layers: 1,
         };
 
+
+        let usage = if sample_count == 1 {wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING} else {wgpu::TextureUsages::RENDER_ATTACHMENT};
         // This is your internal "canvas"
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -285,11 +302,12 @@ impl ColorTexture {
             sample_count, 
             dimension: wgpu::TextureDimension::D2,
             // Use the same format as your surface (e.g., Bgra8UnormSrgb)
-            format: config.format, 
+            format: config.format,
+            //format: wgpu::TextureFormat::Rgba16Float,
             // USAGE IS KEY: 
             // RENDER_ATTACHMENT so we can draw to it in Pass 1.
             // TEXTURE_BINDING so the Edge Shader can read it in Pass 2.
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: usage,
             view_formats: &[],
         });
 

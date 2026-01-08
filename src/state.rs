@@ -3,7 +3,7 @@ use std::sync::Arc;
 use instant::Instant;
 use winit::{event_loop::ActiveEventLoop, keyboard::KeyCode, window::Window};
 
-use crate::{camera::{Camera, CameraController, CameraUniform, bind_group_for_camera_uniform, create_camera_buffer}, depth_stencil::{self, StencilTexture}, extra::{ColorTexture, Spin, SpinUniform, create_edge_bind_group, create_edge_bind_group_layout}, model::{DrawModel, Instance, Model, create_instance_buffer}, ping_pong, pipeline::Pipeline, resources, texture::create_multisampled_view , ping_pong::{create_pingpong_texture, create_pingpong_bind_group_layout}};
+use crate::{camera::{Camera, CameraController, CameraUniform, bind_group_for_camera_uniform, create_camera_buffer}, depth_stencil::{self, StencilTexture}, extra::{ColorTexture, Spin, SpinUniform, create_edge_bind_group, create_edge_bind_group_layout}, model::{DrawModel, Instance, Model, create_instance_buffer}, pipeline::Pipeline, resources};
 
 
 pub struct State {
@@ -13,7 +13,7 @@ pub struct State {
     pub config: wgpu::SurfaceConfiguration,
     pub is_surface_configured: bool,
     pub render_pipeline: wgpu::RenderPipeline,
-        is_space_pressed: bool,
+        is_paused: bool,
     pub diffuse_bind_group: wgpu::BindGroup,
     obj_model: Model,
     camera: Camera,
@@ -29,17 +29,18 @@ pub struct State {
     spin_buffer: wgpu::Buffer,
     spin_bind_group: wgpu::BindGroup,
     depth_stencil: StencilTexture,
-    depth_only_view: wgpu::TextureView,
     stencil_pipeline: wgpu::RenderPipeline,
 //    depth_texture: crate::texture::Texture,
     sample_count: u32,
-    multisampled_framebuffer: Option<wgpu::TextureView>,
     outline_pipeline: wgpu::RenderPipeline,
     normal_texture: crate::texture::Texture,
+    normal_resolve_texture: crate::texture::Texture,
     color_texture: ColorTexture,
     edge_bind_group: wgpu::BindGroup,
-    edge_bind_group_layout: wgpu::BindGroupLayout,
     edge_pipeline:  wgpu::RenderPipeline,
+    resolve_texture: ColorTexture,
+    parallel_depth_texture: crate::texture::Texture,
+    parallel_pass_pipeline: wgpu::RenderPipeline,
    // ping_pong_textures: ping_pong::PingPongTexture,
     pub window: Arc<Window>,
 
@@ -125,7 +126,7 @@ impl State {
         };
 
         // /
-        let sample_count: u32 = 1;
+        let sample_count: u32 = 4;
 
         // /  
         // /
@@ -199,7 +200,7 @@ impl State {
             sample_count,
         );
         
-        let depth_only_view = depth_stencil.create_depth_only_view("depth only view");
+        //let depth_only_view = depth_stencil.create_depth_only_view("depth only view");
 
         // / N O R M A L  T E X T U R E 
 
@@ -210,21 +211,34 @@ impl State {
             sample_count,
         );
 
+        let normal_resolve_texture = crate::texture::Texture::create_normal_texture(
+            &device,
+            &config, 
+            "normal resolve texture",
+            1,
+        );
         // / C O L O R  T E X T U R E 
 
         let color_texture = ColorTexture::create_color_texture(&device, &config, "Color Texture", sample_count);
 
+        // / D E P T H  P R E P A S S
+
+        let parallel_depth_texture = crate::texture::Texture::create_depth_texture(&device, &config, "pre pass depth_texture");
+    
+
+        // / P O S T - P R O C E S S I N G  :  E D G E  D E T E C T I O N
+
         let edge_bind_group_layout = create_edge_bind_group_layout(&device);
 
-
-
+        let resolve_texture = ColorTexture::create_color_texture(&device, &config, "Color Texture", 1); 
+        let edge_color_view = if sample_count == 1 {&color_texture.view} else {&resolve_texture.view};
         let edge_bind_group = create_edge_bind_group(
             &device, 
             &edge_bind_group_layout,
-            &color_texture.view,
-            &normal_texture.sampler,
-            &depth_only_view, 
-            &normal_texture.view
+            &edge_color_view,
+            &normal_resolve_texture.sampler,
+            &parallel_depth_texture.view, 
+            &normal_resolve_texture.view
         );
 
         // /  P I N G - P O N G  T E X T U R E 
@@ -245,19 +259,6 @@ impl State {
         let spin_buffer = spin_uniform.create_spin_uniform_buffer(&device);
         let (spin_bind_group_layout, spin_bind_group) =
             SpinUniform::bind_group_for_spin_uniform(&spin_buffer, &device);
-
-        // /
-        // / MultiSample Framebuffer
-
-        let multisampled_framebuffer: Option<wgpu::TextureView> = if sample_count > 1 {
-            Some(crate::texture::create_multisampled_view(
-                &device,
-                &config,
-                sample_count,
-            ))
-        } else {
-            None
-        };
 
         // /
         // /      P I P E L I N E S
@@ -288,10 +289,17 @@ impl State {
 
         let outline_pipeline = outline_pipeline_struct.pipeline;
 
-
+        // Edge pipeline 
         let edge_pipeline_struct =Pipeline::edge_pipeline(&device, &config, &edge_bind_group_layout)?;
 
         let edge_pipeline = edge_pipeline_struct.pipeline;
+
+        // Parallel pipeline 
+
+        let parallel_pass_pipeline_struct = Pipeline::parallel_depth_pipeline(&device, &diffuse_bind_group_layout, &camera_bind_group_layout, &spin_bind_group_layout)?;
+
+        let parallel_pass_pipeline = parallel_pass_pipeline_struct.pipeline;
+
 
         Ok(Self {
             surface,
@@ -300,7 +308,7 @@ impl State {
             config,
             is_surface_configured: false,
             render_pipeline,
-            is_space_pressed: false,
+            is_paused: false,
             diffuse_bind_group,
             obj_model,
             instances,
@@ -312,21 +320,21 @@ impl State {
             camera_controller,
             depth_stencil,
             stencil_pipeline,
-            depth_only_view,
             last_frame,
             spin,
             spin_uniform,
             spin_bind_group,
             spin_buffer,
             sample_count,
-            multisampled_framebuffer,
             outline_pipeline,
-//            depth_texture,
             normal_texture,
+            normal_resolve_texture,
             color_texture,
             edge_bind_group,
-            edge_bind_group_layout,
             edge_pipeline,
+            resolve_texture,
+            parallel_depth_texture,
+            parallel_pass_pipeline,
            // ping_pong_textures,
             window,
         })
@@ -351,38 +359,39 @@ impl State {
                 self.sample_count,
             );
 
-            self.depth_only_view = self.depth_stencil.create_depth_only_view("depth only view");
-            
-            if self.multisampled_framebuffer.is_some() {
-                self.multisampled_framebuffer = Some(create_multisampled_view(
-                    &self.device,
-                    &self.config,
-                    self.sample_count,
-                ));
-            };
-
             self.normal_texture = crate::texture::Texture::create_normal_texture(
                 &self.device, 
                 &self.config, 
                 "normal_texture", 
                 self.sample_count);
 
+            self.normal_resolve_texture = crate::texture::Texture::create_normal_texture(
+                &self.device,
+                &self.config, 
+                "normal resolve texture",
+                1,
+             );
+
             self.color_texture = ColorTexture::create_color_texture(
                 &self.device, 
                 &self.config, 
                 "Color Texture",
                 self.sample_count);
+            
+            self.resolve_texture = ColorTexture::create_color_texture(&self.device, &self.config, "Color Texture", 1); 
+            self.parallel_depth_texture = crate::texture::Texture::create_depth_texture(&self.device, &self.config, "pre pass depth_texture");
 
             let edge_bind_group_layout = create_edge_bind_group_layout(&self.device);
             
-            
+            let edge_color_view = if self.sample_count == 1 {&self.color_texture.view} else {&self.resolve_texture.view};
+
             self.edge_bind_group = create_edge_bind_group(
                     &self.device, 
                     &edge_bind_group_layout,
-                    &self.color_texture.view,
-                    &self.normal_texture.sampler,
-                    &self.depth_only_view, 
-                    &self.normal_texture.view
+                    &edge_color_view,
+                    &self.normal_resolve_texture.sampler,
+                    &self.parallel_depth_texture.view, 
+                    &self.normal_resolve_texture.view
             );
 
             // let ping_pong_bind_group_layout = create_pingpong_bind_group_layout(&self.device);
@@ -393,10 +402,9 @@ impl State {
                 &self.normal_texture.sampler,
                 &ping_pong_bind_group_layout
             ) ; */
+        
 
-
-
-        let edge_pipeline_struct =Pipeline::edge_pipeline(&self.device, &self.config, &edge_bind_group_layout).expect("failed to resize pipeline");
+        let edge_pipeline_struct = Pipeline::edge_pipeline(&self.device, &self.config, &edge_bind_group_layout).expect("failed to resize pipeline");
 
         self.edge_pipeline = edge_pipeline_struct.pipeline;
 
@@ -412,17 +420,20 @@ impl State {
         // Clamp for browser tab resume
         dt = dt.min(0.1);
 
-        // Update logic
-        self.spin.update(dt);
+        if !self.is_paused {
 
-        // Update GPU data
-        self.spin_uniform.update_from_angle(self.spin.angle());
+            // Update logic
+            self.spin.update(dt);
 
-        self.queue.write_buffer(
-            &self.spin_buffer,
-            0,
-            bytemuck::bytes_of(&[self.spin_uniform]),
-        );
+            // Update GPU data
+            self.spin_uniform.update_from_angle(self.spin.angle());
+
+            self.queue.write_buffer(
+                &self.spin_buffer,
+                0,
+                bytemuck::bytes_of(&[self.spin_uniform]),
+            );
+        }
 
         // Camera
         self.camera_controller.update_camera(&mut self.camera);
@@ -462,7 +473,38 @@ impl State {
             0,
             bytemuck::cast_slice(&[self.camera_uniform]),
         );
-        
+
+    
+        // P A R A L L E L  P A S S - D E P T H   O N L Y 
+
+        let mut parallel_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Depth Prepass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.parallel_depth_texture.view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }
+            ),
+            occlusion_query_set: None,
+            timestamp_writes: None,
+            multiview_mask: None,
+        });
+
+        parallel_pass.set_pipeline(&self.parallel_pass_pipeline);
+        parallel_pass.set_bind_group(0, &self.diffuse_bind_group, &[]);
+        parallel_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+        parallel_pass.set_bind_group(2, &self.spin_bind_group, &[]);
+        parallel_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+
+        parallel_pass.draw_mesh_instanced(&self.obj_model.meshes[0], 0..self.instances.len() as u32);       
+
+
+        drop(parallel_pass);    
         // /
         //
         // S T E N C I L   P A S S
@@ -502,32 +544,20 @@ impl State {
         // /
 
 
-        let outline_pass_color_attachments = match &self.multisampled_framebuffer {
-            Some(texture_view) => {
-                wgpu::RenderPassColorAttachment {
-                    view: texture_view,
+        let outline_pass_color_attachments = 
+            wgpu::RenderPassColorAttachment {
+                    view: &self.color_texture.view,
                     depth_slice: None,
-                    resolve_target: Some(&view),
+                    resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load, 
+                        load: wgpu::LoadOp::Clear(wgpu::Color{ 
+                            r: 0.67, 
+                            g: 0.27, 
+                            b: 0.15, 
+                            a: 1. }),
                         store: wgpu::StoreOp::Store,
                     },
-                }
-            }
-            None => wgpu::RenderPassColorAttachment {
-                view: &self.color_texture.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color{ 
-                        r: 0.67, 
-                        g: 0.27, 
-                        b: 0.15, 
-                        a: 1. }),
-                    store: wgpu::StoreOp::Store,
-                },
-            },
-        };
+                };
 
         let outline_depth_stencil_attachment = wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth_stencil.view,
@@ -574,41 +604,51 @@ impl State {
         
         //let ping_pong_textures_view = &self.ping_pong_textures.views[write_idx];
         //
-        let render_pass_color_attachments = match &self.multisampled_framebuffer {
-            Some(texture_view) => {
+        let render_pass_color_attachments = if self.sample_count == 1 {
                 wgpu::RenderPassColorAttachment {
-                    view: texture_view,
+                    view: &self.color_texture.view,
                     depth_slice: None,
-                    resolve_target: Some(&self.color_texture.view),
+                    resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load, 
+                        load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
                     },
                 }
-            }
-            None => wgpu::RenderPassColorAttachment {
-                //view: &view,
-                //view: &self.color_texture.view,
-                view: &self.color_texture.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    //load: wgpu::LoadOp::Clear(wgpu::Color{ r: 0.7, g: 0.5, b: 0.3, a: 1. }),
-                    store: wgpu::StoreOp::Store,
-                },
-            },
-        };
+        } else {
+                wgpu::RenderPassColorAttachment {
+                    view: &self.color_texture.view,
+                    depth_slice: None,
+                    resolve_target: Some(&self.resolve_texture.view),
+                    //resolve_target: Some(&view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load, 
+                        store: wgpu::StoreOp::Discard,
+                    },
+                }
+            };
+    
 
-        let normal_color_attachments = // Attachment 1 -> Matches @location(1) in WGSL
-            wgpu::RenderPassColorAttachment {
-                view: &self.normal_texture.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::RED),
-                    store: wgpu::StoreOp::Store, // We need this for the next pass!
-                },
+        let normal_color_attachments = if self.sample_count == 1 // 
+           { 
+                wgpu::RenderPassColorAttachment {
+                    view: &self.normal_resolve_texture.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                        store: wgpu::StoreOp::Store, // We need this for the next pass!
+                    },
+                }
+            } else {
+                wgpu::RenderPassColorAttachment {
+                    view: &self.normal_texture.view,
+                    depth_slice: None,
+                    resolve_target: Some(&self.normal_resolve_texture.view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                        store: wgpu::StoreOp::Store, 
+                    },
+                }
             };
 
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -617,10 +657,9 @@ impl State {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth_stencil.view,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load, // <- clear depth again
+                    load: wgpu::LoadOp::Load, // <- Load from previous pass
                     store: wgpu::StoreOp::Store,
                 }),
-                //stencil_ops: None,
                 stencil_ops: Some(wgpu::Operations {
                 load: wgpu::LoadOp::Load, // <- keep mask
                 store: wgpu::StoreOp::Store,
@@ -638,9 +677,6 @@ impl State {
         render_pass.set_bind_group(1, &self.camera_bind_group, &[]);
         render_pass.set_bind_group(2, &self.spin_bind_group, &[]);
         render_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-        //render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-        //render_pass.draw_indexed(0..self.num_indices, 0, 0..1);
-        //render_pass.draw_indexed(0..self.num_indices, 0, 0..self.instances.len() as _);
 
         render_pass.draw_mesh_instanced(&self.obj_model.meshes[0], 0..self.instances.len() as u32);
 
@@ -655,7 +691,7 @@ impl State {
 
         let mut edge_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view, // THE ACTUAL SCREEN
+                view: &view, // The actual scene - swapchain
                 resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard },
                 depth_slice: None,
@@ -681,7 +717,11 @@ impl State {
 
     pub fn handle_key(&mut self, event_loop: &ActiveEventLoop, code: KeyCode, is_pressed: bool) {
         match (code, is_pressed) {
-            (KeyCode::Space, is_pressed) => self.is_space_pressed = is_pressed,
+            (KeyCode::Space, is_pressed) => {
+                            if is_pressed
+                            {self.is_paused = !self.is_paused;
+                            self.last_frame = Instant::now();}
+                        }
             (
                 KeyCode::KeyW
                 | KeyCode::ArrowUp
