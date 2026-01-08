@@ -53,7 +53,8 @@ impl Pipeline {
                     Some(wgpu::ColorTargetState { // Location 0
                         format: config.format,
                         //format: wgpu::TextureFormat::Rgba16Float,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        //blend: Some(wgpu::BlendState::REPLACE),
+                        blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
                     Some(wgpu::ColorTargetState { // Location 1
@@ -214,15 +215,14 @@ impl Pipeline {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                // 3.
                 module: &shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    // 4.
                     format: config.format,
                     //format: wgpu::TextureFormat::Rgba16Float,
                     //blend: Some(wgpu::BlendState::REPLACE),
-                    blend: Some(outline_color_target),
+                    //blend: Some(outline_color_target),
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
