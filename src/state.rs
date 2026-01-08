@@ -35,10 +35,10 @@ pub struct State {
     outline_pipeline: wgpu::RenderPipeline,
     normal_texture: crate::texture::Texture,
     normal_resolve_texture: crate::texture::Texture,
-    color_texture: ColorTexture,
-    edge_bind_group: wgpu::BindGroup,
+    color_texture: Option<ColorTexture>,
+    edge_bind_group: Option<wgpu::BindGroup>,
     edge_pipeline:  wgpu::RenderPipeline,
-    resolve_texture: ColorTexture,
+    resolve_texture: Option<ColorTexture>,
     parallel_depth_texture: crate::texture::Texture,
     parallel_pass_pipeline: wgpu::RenderPipeline,
    // ping_pong_textures: ping_pong::PingPongTexture,
@@ -219,8 +219,8 @@ impl State {
         );
         // / C O L O R  T E X T U R E 
 
-        let color_texture = ColorTexture::create_color_texture(&device, &config, "Color Texture", sample_count);
-
+        //let color_texture = ColorTexture::create_color_texture(&device, &config, "Color Texture", sample_count);
+        let color_texture = None;
         // / D E P T H  P R E P A S S
 
         let parallel_depth_texture = crate::texture::Texture::create_depth_texture(&device, &config, "pre pass depth_texture");
@@ -230,17 +230,18 @@ impl State {
 
         let edge_bind_group_layout = create_edge_bind_group_layout(&device);
 
-        let resolve_texture = ColorTexture::create_color_texture(&device, &config, "Color Texture", 1); 
-        let edge_color_view = if sample_count == 1 {&color_texture.view} else {&resolve_texture.view};
-        let edge_bind_group = create_edge_bind_group(
-            &device, 
-            &edge_bind_group_layout,
-            &edge_color_view,
-            &normal_resolve_texture.sampler,
-            &parallel_depth_texture.view, 
-            &normal_resolve_texture.view
-        );
-
+        //let resolve_texture = ColorTexture::create_color_texture(&device, &config, "Color Resolve Texture", 1); 
+        let resolve_texture = None;
+        // let edge_color_view = if sample_count == 1 {&color_texture.view} else {&resolve_texture.view};
+        // let edge_bind_group = create_edge_bind_group(
+        //     &device, 
+        //     &edge_bind_group_layout,
+        //     &edge_color_view,
+        //     &normal_resolve_texture.sampler,
+        //     &parallel_depth_texture.view, 
+        //     &normal_resolve_texture.view
+        // );
+        let edge_bind_group = None;
         // /  P I N G - P O N G  T E X T U R E 
 
 /*         let ping_pong_bind_group_layout = create_pingpong_bind_group_layout(&device);
@@ -341,6 +342,8 @@ impl State {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
+                log::info!("Resize: {}x{}", width, height);
+
                 if width > 0 && height > 0 {
             self.config.width = width;
             self.config.height = height;
@@ -372,27 +375,27 @@ impl State {
                 1,
              );
 
-            self.color_texture = ColorTexture::create_color_texture(
+            self.color_texture = Some(ColorTexture::create_color_texture(
                 &self.device, 
                 &self.config, 
                 "Color Texture",
-                self.sample_count);
+                self.sample_count));
             
-            self.resolve_texture = ColorTexture::create_color_texture(&self.device, &self.config, "Color Texture", 1); 
+            self.resolve_texture = Some(ColorTexture::create_color_texture(&self.device, &self.config, "Color Resolve Texture", 1)); 
             self.parallel_depth_texture = crate::texture::Texture::create_depth_texture(&self.device, &self.config, "pre pass depth_texture");
 
             let edge_bind_group_layout = create_edge_bind_group_layout(&self.device);
             
-            let edge_color_view = if self.sample_count == 1 {&self.color_texture.view} else {&self.resolve_texture.view};
+            let edge_color_view = if self.sample_count == 1 {&self.color_texture.as_ref().ok_or("Value not found").unwrap().view} else {&self.resolve_texture.as_ref().ok_or("Value not found").unwrap().view};
 
-            self.edge_bind_group = create_edge_bind_group(
+            self.edge_bind_group = Some(create_edge_bind_group(
                     &self.device, 
                     &edge_bind_group_layout,
                     &edge_color_view,
                     &self.normal_resolve_texture.sampler,
                     &self.parallel_depth_texture.view, 
                     &self.normal_resolve_texture.view
-            );
+            ));
 
             // let ping_pong_bind_group_layout = create_pingpong_bind_group_layout(&self.device);
 
@@ -443,6 +446,10 @@ impl State {
 
         self.window.request_redraw();
 
+        log::info!("Render size: {}x{}", self.config.width, self.config.height);
+        if self.config.width == 0 || self.config.height == 0 {
+        return Ok(()); // skip frame
+    }
         // We can't render unless the surface is configured
         if !self.is_surface_configured {
             return Ok(());
@@ -546,7 +553,7 @@ impl State {
 
         let outline_pass_color_attachments = 
             wgpu::RenderPassColorAttachment {
-                    view: &self.color_texture.view,
+                    view: &self.color_texture.as_ref().ok_or(wgpu::SurfaceError::Lost)?.view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -606,7 +613,7 @@ impl State {
         //
         let render_pass_color_attachments = if self.sample_count == 1 {
                 wgpu::RenderPassColorAttachment {
-                    view: &self.color_texture.view,
+                    view: &self.color_texture.as_ref().ok_or(wgpu::SurfaceError::Lost)?.view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -616,9 +623,9 @@ impl State {
                 }
         } else {
                 wgpu::RenderPassColorAttachment {
-                    view: &self.color_texture.view,
+                    view: &self.color_texture.as_ref().ok_or(wgpu::SurfaceError::Lost)?.view,
                     depth_slice: None,
-                    resolve_target: Some(&self.resolve_texture.view),
+                    resolve_target: Some(&self.resolve_texture.as_ref().ok_or(wgpu::SurfaceError::Lost)?.view),
                     //resolve_target: Some(&view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load, 

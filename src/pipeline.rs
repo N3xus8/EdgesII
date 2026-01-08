@@ -302,7 +302,7 @@ impl Pipeline {
                 //format: wgpu::TextureFormat::Rgba16Float,
                 // Use Alpha Blending if you want to overlay edges on the scene
                 blend: None,
-                //blend: Some(wgpu::BlendState::REPLACE), 
+                //blend: Some(wgpu::BlendState::ALPHA_BLENDING), 
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
